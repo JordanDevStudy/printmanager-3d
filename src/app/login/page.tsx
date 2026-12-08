@@ -1,7 +1,12 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Logo } from '@/components/ui';
 import { supabase } from '@/lib/supabase';
+
+function nextUrl() {
+  const next = new URLSearchParams(window.location.search).get('next');
+  return next && next.startsWith('/') && !next.startsWith('//') ? next : '/';
+}
 
 export default function LoginPage() {
   const [mode, setMode] = useState<'in' | 'up'>('in');
@@ -9,6 +14,13 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [msg, setMsg] = useState<{ text: string; ok?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // Já está logado (sessão salva no navegador)? Vai direto pro app, sem pedir senha.
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      if (data.session) window.location.replace(nextUrl());
+    });
+  }, []);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -18,8 +30,7 @@ export default function LoginPage() {
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) setMsg({ text: error.message === 'Invalid login credentials' ? 'E-mail ou senha incorretos.' : error.message });
       else {
-        const next = new URLSearchParams(window.location.search).get('next');
-        window.location.href = next && next.startsWith('/') ? next : '/';
+        window.location.href = nextUrl();
       }
     } else {
       const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin } });
