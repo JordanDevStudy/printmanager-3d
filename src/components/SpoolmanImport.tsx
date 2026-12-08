@@ -8,14 +8,18 @@ export function SpoolmanImport() {
   const toast = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
   const [data, setData] = useState<SpoolmanData | null>(null);
+  const [jsons, setJsons] = useState<{ name: string; json: unknown }[]>([]);
   const [busy, setBusy] = useState(false);
   const [ip, setIp] = useState('localhost:7912');
 
   async function read(files: FileList) {
     try {
-      const jsons = await Promise.all([...files].map(async (f) => JSON.parse(await f.text())));
-      const d = parseSpoolman(jsons);
+      const added = await Promise.all([...files].map(async (f) => ({ name: f.name, json: JSON.parse(await f.text()) })));
+      // soma com os arquivos já escolhidos (dá pra mandar spool.json e filament.json um de cada vez)
+      const all = [...jsons.filter((j) => !added.some((a) => a.name === j.name)), ...added];
+      const d = parseSpoolman(all.map((j) => j.json));
       if (!d.spools.length && !d.filaments.length && !d.vendors.length) throw new Error('Nenhum dado do Spoolman encontrado nesse arquivo');
+      setJsons(all);
       setData(d);
     } catch (e: any) {
       toast(e.message?.includes('JSON') ? 'Arquivo não é um JSON válido' : e.message, 'bad');
@@ -48,6 +52,7 @@ export function SpoolmanImport() {
       const r = await importSpoolman(data);
       toast(`Importado: ${r.spools} carretéis, ${r.filaments} filamentos, ${r.vendors} fabricantes${r.skipped ? ` (${r.skipped} já existiam)` : ''}`);
       setData(null);
+      setJsons([]);
     } catch (e: any) {
       toast(e.message, 'bad');
     }
@@ -97,12 +102,18 @@ export function SpoolmanImport() {
             <FileJson size={16} className="text-accent" />
             Encontrado: <b>{data.spools.length}</b> carretéis, <b>{data.filaments.length}</b> filamentos, <b>{data.vendors.length}</b> fabricantes
           </div>
+          {jsons.length > 0 && (
+            <p className="text-xs text-muted">
+              Arquivos: {jsons.map((j) => j.name).join(', ')}
+              {jsons.length === 1 && ' — pode adicionar o outro arquivo também'}
+            </p>
+          )}
           <p className="text-xs text-muted">Pode importar de novo depois: o que já foi importado é pulado.</p>
           <div className="flex gap-2">
             <button className="btn-primary" disabled={busy} onClick={run}>
               {busy ? 'Importando…' : 'Importar'}
             </button>
-            <button className="btn" disabled={busy} onClick={() => setData(null)}>
+            <button className="btn" disabled={busy} onClick={() => (setData(null), setJsons([]))}>
               Cancelar
             </button>
           </div>

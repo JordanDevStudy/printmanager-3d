@@ -216,3 +216,14 @@ create index if not exists jobs_status_idx on print_jobs(status);
 create index if not exists sales_date_idx on sales(date);
 create index if not exists expenses_date_idx on expenses(date);
 create index if not exists orders_status_idx on orders(status);
+
+-- ---------- Permissões ----------
+-- Projetos novos do Supabase não liberam as tabelas automaticamente para a API.
+-- Sem isto aparece "permission denied for table ...". O RLS acima continua
+-- garantindo que cada usuário só vê as próprias linhas.
+grant usage on schema public to authenticated, service_role;
+grant select, insert, update, delete on all tables in schema public to authenticated, service_role;
+grant usage, select on all sequences in schema public to authenticated, service_role;
+grant execute on function use_spool(bigint, numeric), adjust_stock(bigint, int) to authenticated, service_role;
+alter default privileges in schema public grant select, insert, update, delete on tables to authenticated, service_role;
+alter default privileges in schema public grant usage, select on sequences to authenticated, service_role;
