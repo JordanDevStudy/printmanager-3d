@@ -1,0 +1,16 @@
+{
+  "name": "printmanager-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Ponte local: lê o status da Bambu Lab (MQTT LAN) e da Flashforge AD5X (HTTP LAN) e envia ao PrintManager 3D",
+  "scripts": {
+    "start": "node index.js",
+    "debug": "node index.js --debug"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.4",
+    "dotenv": "^16.4.5",
+    "mqtt": "^5.10.1"
+  }
+}

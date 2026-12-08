@@ -1,0 +1,11 @@
+node_modules
+.next
+out
+.env
+.env.local
+.env*.local
+bridge/.env
+bridge/node_modules
+*.tsbuildinfo
+next-env.d.ts
+.vercel
