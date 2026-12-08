@@ -32,7 +32,8 @@ export function SpoolmanImport() {
     setBusy(true);
     try {
       const get = async (p: string) => {
-        const r = await fetch(`${base}/${p}`);
+        // sem resposta em 8s = desiste (o navegador às vezes fica preso esperando a rede local)
+        const r = await fetch(`${base}/${p}`, { signal: AbortSignal.timeout(8000) });
         if (!r.ok) throw new Error(String(r.status));
         return r.json();
       };
