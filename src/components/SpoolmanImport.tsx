@@ -1,5 +1,5 @@
 'use client';
-import { FileJson, Upload } from 'lucide-react';
+import { FileJson, PlugZap, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useToast } from '@/components/ui';
 import { importSpoolman, parseSpoolman, type SpoolmanData } from '@/lib/spoolman';
@@ -9,7 +9,7 @@ export function SpoolmanImport() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [data, setData] = useState<SpoolmanData | null>(null);
   const [busy, setBusy] = useState(false);
-  const [ip, setIp] = useState('192.168.0.10:7912');
+  const [ip, setIp] = useState('localhost:7912');
 
   async function read(files: FileList) {
     try {
@@ -21,6 +21,24 @@ export function SpoolmanImport() {
       toast(e.message?.includes('JSON') ? 'Arquivo não é um JSON válido' : e.message, 'bad');
     }
     if (fileRef.current) fileRef.current.value = '';
+  }
+
+  /** Tenta ler direto do Spoolman (precisa estar no mesmo PC/rede e com CORS liberado). */
+  async function fetchDirect() {
+    setBusy(true);
+    try {
+      const get = async (p: string) => {
+        const r = await fetch(`${base}/${p}`);
+        if (!r.ok) throw new Error(String(r.status));
+        return r.json();
+      };
+      const d = parseSpoolman([await get('spool'), await get('filament')]);
+      if (!d.spools.length && !d.filaments.length) throw new Error('vazio');
+      setData(d);
+    } catch {
+      toast('Não consegui ler direto do Spoolman. Use o modo pelo arquivo (passos abaixo).', 'bad');
+    }
+    setBusy(false);
   }
 
   async function run() {
@@ -42,13 +60,19 @@ export function SpoolmanImport() {
     <div className="card space-y-3 p-5">
       <h2 className="font-semibold">Importar do Spoolman</h2>
       <p className="text-sm text-muted">Traga seus carretéis, filamentos e fabricantes cadastrados no Spoolman.</p>
+      <button className="btn" disabled={busy} onClick={fetchDirect}>
+        <PlugZap size={16} /> Buscar direto do Spoolman
+      </button>
+      <p className="text-xs text-muted">
+        Funciona se o Spoolman estiver aberto neste computador e com a variável <code>SPOOLMAN_CORS_ORIGIN</code> liberando este site. Se não der, use o arquivo:
+      </p>
       <ol className="list-decimal space-y-1.5 pl-5 text-sm text-muted">
         <li>
           Endereço do seu Spoolman:{' '}
           <input className="input mt-1 h-8 w-48 py-0 text-sm" value={ip} onChange={(e) => setIp(e.target.value)} />
         </li>
         <li>
-          No PC da mesma rede, abra{' '}
+          Neste computador, abra{' '}
           <a className="text-accent underline break-all" href={`${base}/spool`} target="_blank" rel="noreferrer">
             {base}/spool
           </a>{' '}
