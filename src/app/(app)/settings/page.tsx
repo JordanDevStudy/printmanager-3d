@@ -3,6 +3,7 @@ import { Download, LogOut, Save, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '@/components/AppProvider';
 import { Field, NumInput, PageHeader, useToast } from '@/components/ui';
+import { SpoolmanImport } from '@/components/SpoolmanImport';
 import { supabase } from '@/lib/supabase';
 import type { Settings } from '@/lib/types';
 
@@ -150,6 +151,7 @@ export default function SettingsPage() {
             <input ref={fileRef} type="file" accept="application/json" hidden onChange={(e) => e.target.files?.[0] && restore(e.target.files[0])} />
           </div>
         </div>
+        <SpoolmanImport />
         <div className="card space-y-3 p-5">
           <h2 className="font-semibold">Conta</h2>
           <p className="text-sm text-muted">Conectado como {session?.user.email}</p>
