@@ -171,6 +171,8 @@ export type CalcInput = {
   fixed_fee: number;
   tax_pct: number;
   channel?: string;
+  /** frete pago por você em cada canal (R$ por peça) */
+  shipping?: Record<string, number>;
   price_override: number | null;
 };
 

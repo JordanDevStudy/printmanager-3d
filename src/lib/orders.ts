@@ -1,5 +1,5 @@
 import { money, date } from './format';
-import { CHANNELS, compute, defaultCalc } from './pricing';
+import { CHANNELS, channelFees, compute, defaultCalc } from './pricing';
 import { filamentPriceKg } from './spool';
 import type { Filament, Order, OrderItem, OrderStatus, Printer, Product, Settings } from './types';
 
@@ -48,6 +48,7 @@ export function customItemPricing(
     extras: item.extras ? [{ name: 'Extras', value: Number(item.extras) }] : [],
     fee_pct: ch?.fee_pct ?? base.fee_pct,
     fixed_fee: ch?.fixed_fee ?? 0,
+    channel: ch?.name ?? '',
   });
   return { unitCost: r.unitCost, suggested: r.suggested };
 }
@@ -55,9 +56,12 @@ export function customItemPricing(
 export function orderTotals(o: Pick<Order, 'items' | 'channel' | 'shipping'>) {
   const total = o.items.reduce((a, i) => a + Number(i.unit_price || 0) * Number(i.qty || 0), 0);
   const cost = o.items.reduce((a, i) => a + Number(i.unit_cost || 0) * Number(i.qty || 0), 0);
-  const ch = CHANNELS.find((c) => c.name === o.channel);
-  const pieces = o.items.reduce((a, i) => a + Number(i.qty || 0), 0);
-  const fees = ch && total > 0 ? Math.round(((total * ch.fee_pct) / 100 + ch.fixed_fee * Math.max(1, pieces)) * 100) / 100 : 0;
+  const feeSum = o.items.reduce((a, i) => {
+    const price = Number(i.unit_price || 0);
+    const t = price > 0 ? channelFees(o.channel, price) : null;
+    return a + (t ? ((price * t.fee_pct) / 100 + t.fixed_fee) * Number(i.qty || 0) : 0);
+  }, 0);
+  const fees = Math.round(feeSum * 100) / 100;
   const profit = total - cost - fees - Number(o.shipping || 0);
   return { total, cost, fees, profit, margin: total > 0 ? (profit / total) * 100 : 0 };
 }
