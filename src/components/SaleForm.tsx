@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { adjustStock, saveRow } from '@/lib/data';
 import { money, todayISO } from '@/lib/format';
-import { CHANNELS } from '@/lib/pricing';
+import { CHANNELS, channelFees } from '@/lib/pricing';
 import type { Product, Sale } from '@/lib/types';
 import { Field, Modal, NumInput, useToast } from './ui';
 
@@ -37,7 +37,7 @@ export function SaleForm({
   }, [sale, products]);
 
   function calcFees(p: Partial<Sale>) {
-    const c = CHANNELS.find((x) => x.name === p.channel);
+    const c = channelFees(p.channel, Number(p.unit_price ?? 0));
     if (!c) return p.fees ?? 0;
     const gross = Number(p.unit_price ?? 0) * Number(p.qty ?? 1);
     return Math.round(((gross * c.fee_pct) / 100 + c.fixed_fee * Number(p.qty ?? 1)) * 100) / 100;

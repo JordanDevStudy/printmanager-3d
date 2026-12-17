@@ -1,13 +1,39 @@
 import type { CalcInput, Printer, Sale, Settings } from './types';
 
-export const CHANNELS: { name: string; fee_pct: number; fixed_fee: number; hint?: string }[] = [
+/** Taxa que vale para preços abaixo de `below` */
+export type FeeTier = { below: number; fee_pct: number; fixed_fee: number };
+export type Channel = { name: string; fee_pct: number; fixed_fee: number; tiers?: FeeTier[]; hint?: string };
+
+const ML_HINT = 'Aproximado: a comissão muda por categoria e, a partir de R$ 79, entra o frete grátis pago por você (some nos custos extras)';
+
+export const CHANNELS: Channel[] = [
   { name: 'Venda direta', fee_pct: 0, fixed_fee: 0 },
-  { name: 'Shopee', fee_pct: 20, fixed_fee: 4, hint: 'aprox. 14% comissão + 6% frete grátis + R$4/item' },
-  { name: 'Mercado Livre Clássico', fee_pct: 13, fixed_fee: 6.5, hint: 'aprox.; custo fixo vale p/ itens abaixo de R$79' },
-  { name: 'Mercado Livre Premium', fee_pct: 18, fixed_fee: 6.5, hint: 'aprox.; custo fixo vale p/ itens abaixo de R$79' },
+  {
+    name: 'Shopee',
+    fee_pct: 20,
+    fixed_fee: 4.5,
+    // tabela de 2026 (conferida em dez/2026)
+    tiers: [
+      { below: 80, fee_pct: 20, fixed_fee: 4.5 },
+      { below: 100, fee_pct: 14, fixed_fee: 16 },
+      { below: 200, fee_pct: 14, fixed_fee: 20 },
+      { below: Infinity, fee_pct: 14, fixed_fee: 26 },
+    ],
+    hint: 'Muda conforme o preço: até R$ 79,99 é 20% + R$ 4,50; até R$ 99,99 é 14% + R$ 16; até R$ 199,99 é 14% + R$ 20; acima, 14% + R$ 26',
+  },
+  { name: 'Mercado Livre Clássico', fee_pct: 13, fixed_fee: 6.5, hint: ML_HINT },
+  { name: 'Mercado Livre Premium', fee_pct: 18, fixed_fee: 6.5, hint: ML_HINT },
   { name: 'Elo7', fee_pct: 18, fixed_fee: 0, hint: 'aprox.' },
   { name: 'Instagram / WhatsApp (cartão)', fee_pct: 5, fixed_fee: 0, hint: 'taxa da maquininha / link de pagamento' },
 ];
+
+/** Taxas do canal para um preço de venda (a Shopee cobra por faixa de preço). */
+export function channelFees(name: string | null | undefined, unitPrice: number) {
+  const c = CHANNELS.find((x) => x.name === name);
+  if (!c) return null;
+  const t = c.tiers?.find((x) => unitPrice < x.below) ?? c;
+  return { fee_pct: t.fee_pct, fixed_fee: t.fixed_fee };
+}
 
 export function defaultCalc(s?: Partial<Settings> | null, printer?: Printer | null): CalcInput {
   return {
@@ -58,6 +84,8 @@ export type CalcResult = {
     packaging: number;
   };
   unitCost: number;
+  fee_pct: number;
+  fixed_fee: number;
   suggested: number;
   price: number;
   fees: number;
@@ -70,10 +98,28 @@ export type CalcResult = {
 
 const n = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 
-export function priceFor(unitCost: number, c: Pick<CalcInput, 'margin_pct' | 'fee_pct' | 'tax_pct' | 'fixed_fee'>, margin = c.margin_pct) {
-  const den = 1 - (n(c.fee_pct) + n(c.tax_pct) + n(margin)) / 100;
-  if (den <= 0) return NaN;
-  return (unitCost + n(c.fixed_fee)) / den;
+type FeeInput = Pick<CalcInput, 'margin_pct' | 'fee_pct' | 'tax_pct' | 'fixed_fee' | 'channel'>;
+
+/** Preço que dá a margem pedida. Com taxa por faixa, usa a faixa em que o próprio preço cai. */
+export function priceFor(unitCost: number, c: FeeInput, margin = c.margin_pct) {
+  const solve = (fee: number, fixed: number) => {
+    const den = 1 - (n(fee) + n(c.tax_pct) + n(margin)) / 100;
+    return den <= 0 ? NaN : (unitCost + n(fixed)) / den;
+  };
+  const tiers = CHANNELS.find((x) => x.name === c.channel)?.tiers;
+  if (!tiers) return solve(c.fee_pct, c.fixed_fee);
+  let from = 0;
+  for (const t of tiers) {
+    const p = Math.max(from, solve(t.fee_pct, t.fixed_fee));
+    if (p < t.below) return p;
+    from = t.below;
+  }
+  return NaN;
+}
+
+/** Próximo preço terminado em ,90 */
+export function roundTo90(price: number) {
+  return Math.ceil(Math.round((price - 0.9) * 100) / 100) + 0.9;
 }
 
 export function compute(c: CalcInput): CalcResult {
@@ -101,7 +147,10 @@ export function compute(c: CalcInput): CalcResult {
   const suggested = priceFor(unitCost, c);
   const invalid = !Number.isFinite(suggested);
   const price = c.price_override && c.price_override > 0 ? n(c.price_override) : invalid ? 0 : suggested;
-  const fees = (price * n(c.fee_pct)) / 100 + n(c.fixed_fee);
+  const tiered = CHANNELS.find((x) => x.name === c.channel)?.tiers ? channelFees(c.channel, price) : null;
+  const fee_pct = tiered?.fee_pct ?? n(c.fee_pct);
+  const fixed_fee = tiered?.fixed_fee ?? n(c.fixed_fee);
+  const fees = (price * fee_pct) / 100 + fixed_fee;
   const taxes = (price * n(c.tax_pct)) / 100;
   const profit = price - fees - taxes - unitCost;
   return {
@@ -110,6 +159,8 @@ export function compute(c: CalcInput): CalcResult {
     perPrint: { material, energy, depreciation, maintenance, failure, prep },
     perUnit,
     unitCost,
+    fee_pct,
+    fixed_fee,
     suggested: invalid ? 0 : suggested,
     price,
     fees,
