@@ -1,10 +1,14 @@
 import type { CalcInput, Printer, Sale, Settings } from './types';
 
 /** Taxa que vale para preços abaixo de `below` */
-export type FeeTier = { below: number; fee_pct: number; fixed_fee: number };
+export type FeeTier = { below: number; fee_pct: number; fixed_fee: number; noShipping?: boolean };
 export type Channel = { name: string; fee_pct: number; fixed_fee: number; tiers?: FeeTier[]; hint?: string };
 
-const ML_HINT = 'Aproximado: a comissão muda por categoria e, a partir de R$ 79, entra o frete grátis pago por você (some nos custos extras)';
+const ML_HINT = 'Aproximado: a comissão muda por categoria. Até R$ 78,99 conta R$ 6,50 fixos; a partir de R$ 79 sai o fixo e entra o frete grátis pago por você';
+const mlTiers = (fee_pct: number): FeeTier[] => [
+  { below: 79, fee_pct, fixed_fee: 6.5, noShipping: true },
+  { below: Infinity, fee_pct, fixed_fee: 0 },
+];
 
 export const CHANNELS: Channel[] = [
   { name: 'Venda direta', fee_pct: 0, fixed_fee: 0 },
@@ -21,18 +25,18 @@ export const CHANNELS: Channel[] = [
     ],
     hint: 'Muda conforme o preço: até R$ 79,99 é 20% + R$ 4,50; até R$ 99,99 é 14% + R$ 16; até R$ 199,99 é 14% + R$ 20; acima, 14% + R$ 26',
   },
-  { name: 'Mercado Livre Clássico', fee_pct: 13, fixed_fee: 6.5, hint: ML_HINT },
-  { name: 'Mercado Livre Premium', fee_pct: 18, fixed_fee: 6.5, hint: ML_HINT },
+  { name: 'Mercado Livre Clássico', fee_pct: 13, fixed_fee: 6.5, tiers: mlTiers(13), hint: ML_HINT },
+  { name: 'Mercado Livre Premium', fee_pct: 18, fixed_fee: 6.5, tiers: mlTiers(18), hint: ML_HINT },
   { name: 'Elo7', fee_pct: 18, fixed_fee: 0, hint: 'aprox.' },
   { name: 'Instagram / WhatsApp (cartão)', fee_pct: 5, fixed_fee: 0, hint: 'taxa da maquininha / link de pagamento' },
 ];
 
-/** Taxas do canal para um preço de venda (a Shopee cobra por faixa de preço). */
+/** Taxas do canal para um preço de venda (Shopee e Mercado Livre cobram por faixa de preço). */
 export function channelFees(name: string | null | undefined, unitPrice: number) {
   const c = CHANNELS.find((x) => x.name === name);
   if (!c) return null;
   const t = c.tiers?.find((x) => unitPrice < x.below) ?? c;
-  return { fee_pct: t.fee_pct, fixed_fee: t.fixed_fee };
+  return { fee_pct: t.fee_pct, fixed_fee: t.fixed_fee, noShipping: 'noShipping' in t && !!t.noShipping };
 }
 
 export function defaultCalc(s?: Partial<Settings> | null, printer?: Printer | null): CalcInput {
@@ -58,6 +62,7 @@ export function defaultCalc(s?: Partial<Settings> | null, printer?: Printer | nu
     fixed_fee: 0,
     tax_pct: s?.tax_pct ?? 0,
     channel: 'Venda direta',
+    shipping: {},
     price_override: null,
   };
 }
@@ -89,16 +94,24 @@ export type CalcResult = {
   suggested: number;
   price: number;
   fees: number;
+  shipping: number;
   taxes: number;
   profit: number;
   margin: number;
+  /** lucro sobre o que foi gasto na peça (100% = dobrou o dinheiro) */
+  roi: number;
+  profitHour: number;
   markup: number;
   invalid: boolean;
 };
 
 const n = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 
-type FeeInput = Pick<CalcInput, 'margin_pct' | 'fee_pct' | 'tax_pct' | 'fixed_fee' | 'channel'>;
+type FeeInput = Pick<CalcInput, 'margin_pct' | 'fee_pct' | 'tax_pct' | 'fixed_fee' | 'channel' | 'shipping'>;
+
+/** O frete é o mesmo no Clássico e no Premium, então os dois dividem a mesma chave. */
+export const shippingKey = (channel?: string) => (channel?.startsWith('Mercado Livre') ? 'Mercado Livre' : channel ?? '');
+const shippingOf = (c: Pick<CalcInput, 'channel' | 'shipping'>) => n(c.shipping?.[shippingKey(c.channel)]);
 
 /** Preço que dá a margem pedida. Com taxa por faixa, usa a faixa em que o próprio preço cai. */
 export function priceFor(unitCost: number, c: FeeInput, margin = c.margin_pct) {
@@ -107,10 +120,11 @@ export function priceFor(unitCost: number, c: FeeInput, margin = c.margin_pct) {
     return den <= 0 ? NaN : (unitCost + n(fixed)) / den;
   };
   const tiers = CHANNELS.find((x) => x.name === c.channel)?.tiers;
-  if (!tiers) return solve(c.fee_pct, c.fixed_fee);
+  const ship = shippingOf(c);
+  if (!tiers) return solve(c.fee_pct, n(c.fixed_fee) + ship);
   let from = 0;
   for (const t of tiers) {
-    const p = Math.max(from, solve(t.fee_pct, t.fixed_fee));
+    const p = Math.max(from, solve(t.fee_pct, t.fixed_fee + (t.noShipping ? 0 : ship)));
     if (p < t.below) return p;
     from = t.below;
   }
@@ -151,8 +165,9 @@ export function compute(c: CalcInput): CalcResult {
   const fee_pct = tiered?.fee_pct ?? n(c.fee_pct);
   const fixed_fee = tiered?.fixed_fee ?? n(c.fixed_fee);
   const fees = (price * fee_pct) / 100 + fixed_fee;
+  const shipping = tiered?.noShipping ? 0 : shippingOf(c);
   const taxes = (price * n(c.tax_pct)) / 100;
-  const profit = price - fees - taxes - unitCost;
+  const profit = price - fees - shipping - taxes - unitCost;
   return {
     hours,
     totalGrams,
@@ -164,12 +179,31 @@ export function compute(c: CalcInput): CalcResult {
     suggested: invalid ? 0 : suggested,
     price,
     fees,
+    shipping,
     taxes,
     profit,
     margin: price > 0 ? (profit / price) * 100 : 0,
+    roi: unitCost > 0 ? (profit / unitCost) * 100 : 0,
+    profitHour: hours > 0 ? (profit * units) / hours : 0,
     markup: unitCost > 0 ? price / unitCost : 0,
     invalid,
   };
+}
+
+/**
+ * Logo acima de um degrau de taxa dá para lucrar MAIS cobrando menos
+ * (ex.: Shopee a R$ 79,90 em vez de R$ 85). Devolve esse preço, se existir.
+ */
+export function cheaperButBetter(c: CalcInput, r: CalcResult): { price: number; profit: number } | null {
+  const tiers = CHANNELS.find((x) => x.name === c.channel)?.tiers ?? [];
+  let best: { price: number; profit: number } | null = null;
+  for (const t of tiers) {
+    if (t.below > r.price) break;
+    const price = t.below - 0.1;
+    const { profit } = compute({ ...c, price_override: price });
+    if (profit > Math.max(r.profit, best?.profit ?? 0) + 0.01) best = { price, profit };
+  }
+  return best;
 }
 
 export function saleTotals(s: Sale) {

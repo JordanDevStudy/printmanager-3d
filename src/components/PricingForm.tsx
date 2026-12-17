@@ -2,7 +2,7 @@
 import { clsx } from 'clsx';
 import { FileUp, Plus, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
-import { CHANNELS, compute, priceFor, roundTo90 } from '@/lib/pricing';
+import { CHANNELS, cheaperButBetter, compute, priceFor, roundTo90, shippingKey } from '@/lib/pricing';
 import { matchFilament, readSliceFile } from '@/lib/slicer';
 import { duration, money, num, pct } from '@/lib/format';
 import { filamentLabel, filamentPriceKg, remaining, spoolPriceKg } from '@/lib/spool';
@@ -109,8 +109,13 @@ export function PricingForm({
   const minPrice = priceFor(r.unitCost, calc, 0);
   const channelRows = CHANNELS.map((c) => {
     const at = { ...calc, channel: c.name, fee_pct: c.fee_pct, fixed_fee: c.fixed_fee };
-    return { name: c.name, suggested: priceFor(r.unitCost, at), profit: compute({ ...at, price_override: r.price || null }).profit };
+    const now = compute({ ...at, price_override: r.price || null });
+    return { name: c.name, suggested: priceFor(r.unitCost, at), profit: now.profit, roi: now.roi };
   });
+  const shipKey = shippingKey(calc.channel);
+  const better = cheaperButBetter(calc, r);
+  const mlNoFreight = r.price >= 79 && !calc.shipping?.['Mercado Livre'];
+  const missingFreight = shipKey === 'Mercado Livre' && mlNoFreight;
 
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_360px]">
@@ -153,7 +158,7 @@ export function PricingForm({
               const fil = filaments.find((f) => f.id === line.filament_id);
               const stock = spools.filter((s) => s.filament_id === line.filament_id && !s.archived).reduce((a, s) => a + remaining(s), 0);
               return (
-                <div key={i} className="grid grid-cols-[auto_1fr_auto] items-center gap-2 sm:grid-cols-[auto_1fr_110px_120px_auto]">
+                <div key={i} className="grid grid-cols-[auto_1fr_auto] items-center gap-2">
                   <ColorDot hex={fil?.color_hex} multi={fil?.multi_color_hexes} size={22} />
                   <select
                     className="input min-w-0"
@@ -170,13 +175,15 @@ export function PricingForm({
                       </option>
                     ))}
                   </select>
-                  <button className="btn-icon sm:order-last" onClick={() => set({ filaments: calc.filaments.filter((_, k) => k !== i) })} disabled={calc.filaments.length === 1}>
+                  <button className="btn-icon" onClick={() => set({ filaments: calc.filaments.filter((_, k) => k !== i) })} disabled={calc.filaments.length === 1}>
                     <X size={16} />
                   </button>
-                  <NumInput className="col-span-1 col-start-2 sm:col-start-auto" value={line.grams} onChange={(v) => setFil(i, { grams: v ?? 0 })} suffix="g" />
-                  <NumInput className="sm:col-start-auto" value={line.price_kg} onChange={(v) => setFil(i, { price_kg: v ?? 0 })} suffix="R$/kg" />
+                  <div className="col-span-2 col-start-2 grid grid-cols-2 gap-2">
+                    <NumInput value={line.grams} onChange={(v) => setFil(i, { grams: v ?? 0 })} suffix="g" />
+                    <NumInput value={line.price_kg} onChange={(v) => setFil(i, { price_kg: v ?? 0 })} suffix="R$/kg" />
+                  </div>
                   {line.filament_id && (
-                    <span className={clsx('col-span-3 -mt-1 pl-8 text-[11px] sm:order-last sm:col-span-5', stock < line.grams ? 'text-bad' : 'text-muted')}>
+                    <span className={clsx('col-span-2 col-start-2 -mt-1 text-[11px]', stock < line.grams ? 'text-bad' : 'text-muted')}>
                       Estoque: {num(stock)} g{stock < line.grams ? ' — insuficiente!' : ''}
                     </span>
                   )}
@@ -298,6 +305,9 @@ export function PricingForm({
             <Field label="Tarifa fixa por venda">
               <NumInput value={r.fixed_fee} onChange={(v) => set({ fixed_fee: v ?? 0, fee_pct: r.fee_pct, channel: '' })} suffix="R$" />
             </Field>
+            <Field label="Frete pago por você" hint={shipKey === 'Mercado Livre' ? 'Só conta a partir de R$ 79. Veja o valor no simulador do Mercado Livre' : 'Por peça, só neste canal. Deixe 0 se o cliente paga'}>
+              <NumInput value={calc.shipping?.[shipKey] ?? 0} onChange={(v) => set({ shipping: { ...calc.shipping, [shipKey]: v ?? 0 } })} suffix="R$" />
+            </Field>
             <Field label="Impostos (ex: MEI/Simples)">
               <NumInput value={calc.tax_pct} onChange={(v) => set({ tax_pct: v ?? 0 })} suffix="%" />
             </Field>
@@ -325,7 +335,12 @@ export function PricingForm({
                     </button>
                   </td>
                   <td className="whitespace-nowrap py-2 pl-2 text-right font-semibold">{Number.isFinite(c.suggested) ? money(c.suggested) : '—'}</td>
-                  <td className={clsx('whitespace-nowrap py-2 pl-2 text-right', c.profit < 0 ? 'text-bad' : 'text-ok')}>{money(c.profit)}</td>
+                  <td className={clsx('whitespace-nowrap py-2 pl-2 text-right', c.profit < 0 ? 'text-bad' : 'text-ok')}>
+                    {money(c.profit)}
+                    <span className={clsx('block text-[11px]', mlNoFreight && c.name.startsWith('Mercado') ? 'text-warn' : 'text-muted')}>
+                      {mlNoFreight && c.name.startsWith('Mercado') ? 'falta o frete' : `ROI ${pct(c.roi)}`}
+                    </span>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -355,7 +370,15 @@ export function PricingForm({
               {Number.isFinite(minPrice) && <span className="text-muted">Mínimo sem prejuízo: {money(minPrice)}</span>}
             </div>
             {r.invalid && <div className="mt-1 text-xs text-bad">Margem + taxas + impostos ≥ 100%. Reduza algum deles.</div>}
-            <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+            {missingFreight && (
+              <div className="mt-2 rounded-lg bg-warn/15 p-2 text-xs text-warn">A partir de R$ 79 o Mercado Livre cobra o frete de você. Preencha &quot;Frete pago por você&quot;, senão este lucro fica maior que o real.</div>
+            )}
+            {better && (
+              <button className="mt-2 w-full rounded-lg bg-info/15 p-2 text-left text-xs text-info hover:brightness-110" onClick={() => set({ price_override: Math.round(better.price * 100) / 100 })}>
+                A {money(better.price)} você lucra mais ({money(better.profit)}), porque a taxa do canal é menor. Usar esse preço
+              </button>
+            )}
+            <div className="mt-3 grid grid-cols-2 gap-2 text-center">
               <div className="rounded-xl bg-card/70 p-2">
                 <div className="text-[10px] uppercase text-muted">Lucro</div>
                 <div className={clsx('font-bold', r.profit < 0 ? 'text-bad' : 'text-ok')}>{money(r.profit)}</div>
@@ -365,8 +388,12 @@ export function PricingForm({
                 <div className={clsx('font-bold', r.margin < 0 ? 'text-bad' : '')}>{pct(r.margin, 1)}</div>
               </div>
               <div className="rounded-xl bg-card/70 p-2">
-                <div className="text-[10px] uppercase text-muted">Markup</div>
-                <div className="font-bold">{num(r.markup, 2)}×</div>
+                <div className="text-[10px] uppercase text-muted">ROI</div>
+                <div className={clsx('font-bold', r.roi < 0 ? 'text-bad' : '')}>{pct(r.roi)}</div>
+              </div>
+              <div className="rounded-xl bg-card/70 p-2">
+                <div className="text-[10px] uppercase text-muted">Lucro por hora</div>
+                <div className={clsx('font-bold', r.profitHour < 0 ? 'text-bad' : '')}>{money(r.profitHour)}</div>
               </div>
             </div>
           </div>
@@ -394,6 +421,12 @@ export function PricingForm({
                 <span>Taxas da plataforma</span>
                 <span>{money(r.fees)}</span>
               </div>
+              {r.shipping > 0 && (
+                <div className="flex justify-between text-muted">
+                  <span>Frete pago por você</span>
+                  <span>{money(r.shipping)}</span>
+                </div>
+              )}
               <div className="flex justify-between text-muted">
                 <span>Impostos</span>
                 <span>{money(r.taxes)}</span>
@@ -406,7 +439,7 @@ export function PricingForm({
             <div className="mt-4 rounded-xl bg-card2 p-3 text-xs text-muted">
               {num(r.totalGrams)} g · {num(r.hours, 2)} h por impressão · {calc.units} peça(s)
               <br />
-              Lucro por hora de máquina: <b className="text-fg">{money(r.hours > 0 ? (r.profit * calc.units) / r.hours : 0)}</b>
+              ROI: cada R$ 1,00 gasto na peça volta com <b className="text-fg">{money(r.roi / 100)}</b> de lucro
             </div>
             <div className="mt-4">
               <div className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted">Preço por margem</div>
